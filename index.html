@@ -43,15 +43,6 @@
     #ui button:hover { border-color: #fff; }
     #ui button[aria-pressed="true"] { background: #fff; color: #000; }
 
-    #head {
-      position: fixed;
-      top: calc(16px + env(safe-area-inset-top));
-      left: 16px;
-      right: 16px;
-      pointer-events: none;
-    }
-    #title { font-size: 12px; letter-spacing: 0.2em; opacity: 0.6; }
-    #hint { margin-top: 6px; font-size: 11px; opacity: 0.4; }
   </style>
   <script type="importmap">
     {
@@ -63,20 +54,15 @@
   </script>
 </head>
 <body>
-  <div id="head">
-    <div id="title">SIERPINSKI TETRAHEDRON</div>
-    <div id="hint">drag: rotate / pinch, scroll: zoom</div>
-  </div>
-
   <div id="ui">
     <div class="row">
       <label for="level">LEVEL <span id="levelValue">4</span></label>
-      <input id="level" type="range" min="0" max="7" step="1" value="4" />
+      <input id="level" type="range" min="0" max="9" step="1" value="4" />
     </div>
     <div class="row">
       <button id="modeSolid" aria-pressed="true">SOLID</button>
       <button id="modeWire" aria-pressed="false">WIRE</button>
-      <button id="reset">RESET VIEW</button>
+      <button id="reset">RESET</button>
     </div>
   </div>
 
@@ -94,9 +80,10 @@
     const scene = new THREE.Scene();
 
     // 遠近感があると手前の辺が大きく写り正方形がひし形に歪むので、平行投影にする
-    const VIEW = 1.0; // 短辺方向に見える半径（ワールド単位）
+    const VIEW = 1.2; // 短辺方向に見える半径（ワールド単位）
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
-    camera.position.set(0, 0, 5);
+    // 初期位置は正方形に見えない斜めの角度。正方形になる向きは自分で回して探す
+    camera.position.set(2.6, 3.1, 2.2).setLength(5);
     function fitCamera() {
       const aspect = window.innerWidth / window.innerHeight;
       const hw = aspect >= 1 ? VIEW * aspect : VIEW;
@@ -145,81 +132,76 @@
     });
     const EDGES = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
 
-    function collectTetras(level) {
-      // 各四面体を「重心 + スケール」で持ち、4つの頂点方向へ半分のサイズで分割する
-      let list = [{ c: [0, 0, 0], k: 1 }];
-      for (let i = 0; i < level; i++) {
-        const next = [];
-        for (const t of list) {
-          const h = t.k / 2;
+    // 1つの頂点バッファを SOLID（三角形）と WIRE（線）で共有するインデックス形式。
+    // 小さな四面体は 4 頂点だけで済むので、メモリは非インデックス形式の約 1/3。
+    // 法線は持たず、flatShading（フラグメントで面法線を計算）で陰影をつける。
+    const FACE_IDX = FACES.flat();
+    const EDGE_IDX = EDGES.flat();
+    const cache = new Map();
+
+    function buildLevel(level) {
+      if (cache.has(level)) return cache.get(level);
+      const n = 4 ** level;
+      // 各小四面体の重心を求める（ベクトル和を 4 進数の桁ごとに足すだけ）
+      const pos = new Float32Array(n * 4 * 3);
+      const k = 1 / 2 ** level; // 小四面体のスケール
+      const center = [0, 0, 0];
+      let o = 0;
+      const walk = (depth, cx, cy, cz, h) => {
+        if (depth === level) {
           for (const v of BASE) {
-            next.push({
-              c: [t.c[0] + v[0] * h, t.c[1] + v[1] * h, t.c[2] + v[2] * h],
-              k: h,
-            });
+            pos[o++] = cx + v[0] * k;
+            pos[o++] = cy + v[1] * k;
+            pos[o++] = cz + v[2] * k;
           }
+          return;
         }
-        list = next;
-      }
-      return list;
-    }
+        const hh = h / 2;
+        for (const v of BASE) walk(depth + 1, cx + v[0] * hh, cy + v[1] * hh, cz + v[2] * hh, hh);
+      };
+      walk(0, center[0], center[1], center[2], 1);
 
-    function vertexOf(t, i) {
-      const v = BASE[i];
-      return [t.c[0] + v[0] * t.k, t.c[1] + v[1] * t.k, t.c[2] + v[2] * t.k];
-    }
-
-    function buildSolid(tetras) {
-      const pos = new Float32Array(tetras.length * 4 * 3 * 3);
-      let o = 0;
-      for (const t of tetras) {
-        for (const f of FACES) {
-          for (const i of f) {
-            const p = vertexOf(t, i);
-            pos[o++] = p[0]; pos[o++] = p[1]; pos[o++] = p[2];
-          }
+      const IndexArray = n * 4 > 65535 ? Uint32Array : Uint16Array;
+      const tri = new IndexArray(n * 12);
+      const lin = new IndexArray(n * 12);
+      for (let t = 0, b = 0; t < n; t++, b += 4) {
+        for (let j = 0; j < 12; j++) {
+          tri[t * 12 + j] = b + FACE_IDX[j];
+          lin[t * 12 + j] = b + EDGE_IDX[j];
         }
       }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      g.computeVertexNormals();
-      return g;
-    }
-
-    function buildWire(tetras) {
-      const pos = new Float32Array(tetras.length * 6 * 2 * 3);
-      let o = 0;
-      for (const t of tetras) {
-        for (const e of EDGES) {
-          for (const i of e) {
-            const p = vertexOf(t, i);
-            pos[o++] = p[0]; pos[o++] = p[1]; pos[o++] = p[2];
-          }
-        }
+      const attr = new THREE.BufferAttribute(pos, 3);
+      const solid = new THREE.BufferGeometry();
+      solid.setAttribute("position", attr);
+      solid.setIndex(new THREE.BufferAttribute(tri, 1));
+      const wire = new THREE.BufferGeometry();
+      wire.setAttribute("position", attr);
+      wire.setIndex(new THREE.BufferAttribute(lin, 1));
+      const entry = { solid, wire };
+      cache.set(level, entry);
+      // キャッシュは直近 3 レベル分だけ残す
+      if (cache.size > 3) {
+        const [oldLevel, old] = cache.entries().next().value;
+        old.solid.dispose(); old.wire.dispose();
+        cache.delete(oldLevel);
       }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      return g;
+      return entry;
     }
 
     const solidMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
     const wireMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
 
-    const group = new THREE.Group();
-    scene.add(group);
+    const solidMesh = new THREE.Mesh(undefined, solidMat);
+    const wireMesh = new THREE.LineSegments(undefined, wireMat);
+    for (const m of [solidMesh, wireMesh]) m.frustumCulled = false;
+    scene.add(solidMesh, wireMesh);
 
-    let solidMesh = null;
-    let wireMesh = null;
     let mode = "solid";
 
     function rebuild(level) {
-      for (const m of [solidMesh, wireMesh]) {
-        if (m) { group.remove(m); m.geometry.dispose(); }
-      }
-      const tetras = collectTetras(level);
-      solidMesh = new THREE.Mesh(buildSolid(tetras), solidMat);
-      wireMesh = new THREE.LineSegments(buildWire(tetras), wireMat);
-      group.add(solidMesh, wireMesh);
+      const { solid, wire } = buildLevel(level);
+      solidMesh.geometry = solid;
+      wireMesh.geometry = wire;
       applyMode();
     }
 
@@ -235,9 +217,15 @@
     const btnWire = document.getElementById("modeWire");
     const btnReset = document.getElementById("reset");
 
+    let pending = false;
     levelInput.addEventListener("input", () => {
       levelValue.textContent = levelInput.value;
-      rebuild(Number(levelInput.value));
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        rebuild(Number(levelInput.value));
+      });
     });
 
     function setMode(m) {
