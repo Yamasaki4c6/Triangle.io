@@ -43,24 +43,15 @@
     #ui button:hover { border-color: #fff; }
     #ui button[aria-pressed="true"] { background: #fff; color: #000; }
 
-    #title {
+    #head {
       position: fixed;
       top: calc(16px + env(safe-area-inset-top));
       left: 16px;
-      font-size: 12px;
-      letter-spacing: 0.2em;
-      opacity: 0.6;
-      pointer-events: none;
-    }
-    #hint {
-      position: fixed;
-      top: calc(16px + env(safe-area-inset-top));
       right: 16px;
-      font-size: 11px;
-      opacity: 0.4;
       pointer-events: none;
-      text-align: right;
     }
+    #title { font-size: 12px; letter-spacing: 0.2em; opacity: 0.6; }
+    #hint { margin-top: 6px; font-size: 11px; opacity: 0.4; }
   </style>
   <script type="importmap">
     {
@@ -72,8 +63,10 @@
   </script>
 </head>
 <body>
-  <div id="title">SIERPINSKI TETRAHEDRON</div>
-  <div id="hint">drag: rotate / scroll: zoom</div>
+  <div id="head">
+    <div id="title">SIERPINSKI TETRAHEDRON</div>
+    <div id="hint">drag: rotate / pinch, scroll: zoom</div>
+  </div>
 
   <div id="ui">
     <div class="row">
@@ -83,7 +76,7 @@
     <div class="row">
       <button id="modeSolid" aria-pressed="true">SOLID</button>
       <button id="modeWire" aria-pressed="false">WIRE</button>
-      <button id="spin" aria-pressed="true">AUTO SPIN</button>
+      <button id="reset">RESET VIEW</button>
     </div>
   </div>
 
@@ -100,17 +93,27 @@
 
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.01, 100);
-    camera.position.set(2.2, 1.4, 3.2);
+    // 遠近感があると手前の辺が大きく写り正方形がひし形に歪むので、平行投影にする
+    const VIEW = 1.0; // 短辺方向に見える半径（ワールド単位）
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+    camera.position.set(0, 0, 5);
+    function fitCamera() {
+      const aspect = window.innerWidth / window.innerHeight;
+      const hw = aspect >= 1 ? VIEW * aspect : VIEW;
+      const hh = aspect >= 1 ? VIEW : VIEW / aspect;
+      camera.left = -hw; camera.right = hw;
+      camera.top = hh; camera.bottom = -hh;
+      camera.updateProjectionMatrix();
+    }
+    fitCamera();
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.enablePan = false;
-    controls.minDistance = 1.2;
-    controls.maxDistance = 10;
-    controls.autoRotate = true;
-    controls.autoRotateSpeed = 1.2;
+    controls.minZoom = 0.5;
+    controls.maxZoom = 8;
+    controls.saveState();
 
     // 白い面が真っ白に飛ばず、立体感だけ少し残るライティング
     scene.add(new THREE.AmbientLight(0xffffff, 1.1));
@@ -121,14 +124,25 @@
 
     // ---------- geometry ----------
     // 正四面体の頂点（原点中心・外接球半径 1）
-    const s = 1 / Math.sqrt(3);
+    // 手前の辺が x 軸方向、奥の辺が y 軸方向。z 軸（向かい合う2辺の中点を結ぶ軸）から
+    // 真っすぐ見ると、どのレベルでも隙間のない正方形（ひし形向き）に投影される。
+    const r = 1 / Math.sqrt(1.5);
+    const a = r / Math.sqrt(2);
     const BASE = [
-      [ s,  s,  s],
-      [ s, -s, -s],
-      [-s,  s, -s],
-      [-s, -s,  s],
+      [ r, 0,  a],
+      [-r, 0,  a],
+      [ 0, r, -a],
+      [ 0, -r, -a],
     ];
-    const FACES = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+    // 各面を外向きの巻き順にそろえる
+    const FACES = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]].map(([i, j, k]) => {
+      const A = BASE[i], B = BASE[j], C = BASE[k];
+      const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+      const v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const c = [A[0] + B[0] + C[0], A[1] + B[1] + C[1], A[2] + B[2] + C[2]];
+      return n[0] * c[0] + n[1] * c[1] + n[2] * c[2] > 0 ? [i, j, k] : [i, k, j];
+    });
     const EDGES = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
 
     function collectTetras(level) {
@@ -192,11 +206,6 @@
     const wireMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
 
     const group = new THREE.Group();
-    // 底面を水平に、頂点を真上に向ける
-    group.quaternion.setFromUnitVectors(
-      new THREE.Vector3(1, 1, 1).normalize(),
-      new THREE.Vector3(0, 1, 0)
-    );
     scene.add(group);
 
     let solidMesh = null;
@@ -224,7 +233,7 @@
     const levelValue = document.getElementById("levelValue");
     const btnSolid = document.getElementById("modeSolid");
     const btnWire = document.getElementById("modeWire");
-    const btnSpin = document.getElementById("spin");
+    const btnReset = document.getElementById("reset");
 
     levelInput.addEventListener("input", () => {
       levelValue.textContent = levelInput.value;
@@ -240,14 +249,10 @@
     btnSolid.addEventListener("click", () => setMode("solid"));
     btnWire.addEventListener("click", () => setMode("wire"));
 
-    btnSpin.addEventListener("click", () => {
-      controls.autoRotate = !controls.autoRotate;
-      btnSpin.setAttribute("aria-pressed", String(controls.autoRotate));
-    });
+    btnReset.addEventListener("click", () => controls.reset());
 
     window.addEventListener("resize", () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
+      fitCamera();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
