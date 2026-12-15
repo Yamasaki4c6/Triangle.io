@@ -62,7 +62,6 @@
     <div class="row">
       <button id="modeSolid" aria-pressed="true">SOLID</button>
       <button id="modeWire" aria-pressed="false">WIRE</button>
-      <button id="reset">RESET</button>
     </div>
   </div>
 
@@ -100,7 +99,6 @@
     controls.enablePan = false;
     controls.minZoom = 0.5;
     controls.maxZoom = 8;
-    controls.saveState();
 
     // 白い面が真っ白に飛ばず、立体感だけ少し残るライティング
     scene.add(new THREE.AmbientLight(0xffffff, 1.1));
@@ -215,7 +213,6 @@
     const levelValue = document.getElementById("levelValue");
     const btnSolid = document.getElementById("modeSolid");
     const btnWire = document.getElementById("modeWire");
-    const btnReset = document.getElementById("reset");
 
     let pending = false;
     levelInput.addEventListener("input", () => {
@@ -236,8 +233,6 @@
     }
     btnSolid.addEventListener("click", () => setMode("solid"));
     btnWire.addEventListener("click", () => setMode("wire"));
-
-    btnReset.addEventListener("click", () => controls.reset());
 
     window.addEventListener("resize", () => {
       fitCamera();
