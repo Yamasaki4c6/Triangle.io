@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Sierpinski Tetrahedron</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 10 10%27%3E%3Crect width=%2710%27 height=%2710%27/%3E%3Cpath d=%27M5 1L9 9H1z%27 fill=%27white%27/%3E%3C/svg%3E" />
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #000;
+      color: #fff;
+      overflow: hidden;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    canvas { display: block; touch-action: none; }
+
+    #ui {
+      position: fixed;
+      left: 16px;
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+    }
+    #ui .row { display: flex; align-items: center; gap: 10px; }
+    #ui label { opacity: 0.7; min-width: 4.5em; }
+    #ui input[type="range"] { width: 140px; accent-color: #fff; }
+    #ui button {
+      background: transparent;
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      padding: 5px 10px;
+      font: inherit;
+      letter-spacing: inherit;
+      cursor: pointer;
+    }
+    #ui button:hover { border-color: #fff; }
+    #ui button[aria-pressed="true"] { background: #fff; color: #000; }
+
+    #title {
+      position: fixed;
+      top: calc(16px + env(safe-area-inset-top));
+      left: 16px;
+      font-size: 12px;
+      letter-spacing: 0.2em;
+      opacity: 0.6;
+      pointer-events: none;
+    }
+    #hint {
+      position: fixed;
+      top: calc(16px + env(safe-area-inset-top));
+      right: 16px;
+      font-size: 11px;
+      opacity: 0.4;
+      pointer-events: none;
+      text-align: right;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="title">SIERPINSKI TETRAHEDRON</div>
+  <div id="hint">drag: rotate / scroll: zoom</div>
+
+  <div id="ui">
+    <div class="row">
+      <label for="level">LEVEL <span id="levelValue">4</span></label>
+      <input id="level" type="range" min="0" max="7" step="1" value="4" />
+    </div>
+    <div class="row">
+      <button id="modeSolid" aria-pressed="true">SOLID</button>
+      <button id="modeWire" aria-pressed="false">WIRE</button>
+      <button id="spin" aria-pressed="true">AUTO SPIN</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    // ---------- renderer / scene ----------
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 1);
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.01, 100);
+    camera.position.set(2.2, 1.4, 3.2);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.enablePan = false;
+    controls.minDistance = 1.2;
+    controls.maxDistance = 10;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 1.2;
+
+    // 白い面が真っ白に飛ばず、立体感だけ少し残るライティング
+    scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(3, 5, 4);
+    camera.add(key); // カメラに追従させて、どこから見ても同じ明るさに
+    scene.add(camera);
+
+    // ---------- geometry ----------
+    // 正四面体の頂点（原点中心・外接球半径 1）
+    const s = 1 / Math.sqrt(3);
+    const BASE = [
+      [ s,  s,  s],
+      [ s, -s, -s],
+      [-s,  s, -s],
+      [-s, -s,  s],
+    ];
+    const FACES = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+    const EDGES = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+
+    function collectTetras(level) {
+      // 各四面体を「重心 + スケール」で持ち、4つの頂点方向へ半分のサイズで分割する
+      let list = [{ c: [0, 0, 0], k: 1 }];
+      for (let i = 0; i < level; i++) {
+        const next = [];
+        for (const t of list) {
+          const h = t.k / 2;
+          for (const v of BASE) {
+            next.push({
+              c: [t.c[0] + v[0] * h, t.c[1] + v[1] * h, t.c[2] + v[2] * h],
+              k: h,
+            });
+          }
+        }
+        list = next;
+      }
+      return list;
+    }
+
+    function vertexOf(t, i) {
+      const v = BASE[i];
+      return [t.c[0] + v[0] * t.k, t.c[1] + v[1] * t.k, t.c[2] + v[2] * t.k];
+    }
+
+    function buildSolid(tetras) {
+      const pos = new Float32Array(tetras.length * 4 * 3 * 3);
+      let o = 0;
+      for (const t of tetras) {
+        for (const f of FACES) {
+          for (const i of f) {
+            const p = vertexOf(t, i);
+            pos[o++] = p[0]; pos[o++] = p[1]; pos[o++] = p[2];
+          }
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      g.computeVertexNormals();
+      return g;
+    }
+
+    function buildWire(tetras) {
+      const pos = new Float32Array(tetras.length * 6 * 2 * 3);
+      let o = 0;
+      for (const t of tetras) {
+        for (const e of EDGES) {
+          for (const i of e) {
+            const p = vertexOf(t, i);
+            pos[o++] = p[0]; pos[o++] = p[1]; pos[o++] = p[2];
+          }
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      return g;
+    }
+
+    const solidMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+    const wireMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
+
+    const group = new THREE.Group();
+    // 底面を水平に、頂点を真上に向ける
+    group.quaternion.setFromUnitVectors(
+      new THREE.Vector3(1, 1, 1).normalize(),
+      new THREE.Vector3(0, 1, 0)
+    );
+    scene.add(group);
+
+    let solidMesh = null;
+    let wireMesh = null;
+    let mode = "solid";
+
+    function rebuild(level) {
+      for (const m of [solidMesh, wireMesh]) {
+        if (m) { group.remove(m); m.geometry.dispose(); }
+      }
+      const tetras = collectTetras(level);
+      solidMesh = new THREE.Mesh(buildSolid(tetras), solidMat);
+      wireMesh = new THREE.LineSegments(buildWire(tetras), wireMat);
+      group.add(solidMesh, wireMesh);
+      applyMode();
+    }
+
+    function applyMode() {
+      solidMesh.visible = mode === "solid";
+      wireMesh.visible = mode === "wire";
+    }
+
+    // ---------- UI ----------
+    const levelInput = document.getElementById("level");
+    const levelValue = document.getElementById("levelValue");
+    const btnSolid = document.getElementById("modeSolid");
+    const btnWire = document.getElementById("modeWire");
+    const btnSpin = document.getElementById("spin");
+
+    levelInput.addEventListener("input", () => {
+      levelValue.textContent = levelInput.value;
+      rebuild(Number(levelInput.value));
+    });
+
+    function setMode(m) {
+      mode = m;
+      btnSolid.setAttribute("aria-pressed", String(m === "solid"));
+      btnWire.setAttribute("aria-pressed", String(m === "wire"));
+      applyMode();
+    }
+    btnSolid.addEventListener("click", () => setMode("solid"));
+    btnWire.addEventListener("click", () => setMode("wire"));
+
+    btnSpin.addEventListener("click", () => {
+      controls.autoRotate = !controls.autoRotate;
+      btnSpin.setAttribute("aria-pressed", String(controls.autoRotate));
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    rebuild(Number(levelInput.value));
+
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
